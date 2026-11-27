@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+wheelhouse/
+dist/
+.jjolo.md
+*.mp4
+*_race_crossings.csv
+.race-*/
