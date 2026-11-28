@@ -146,34 +146,45 @@ def estimate_offset(readings):
     return center
 
 
-def calibrate(exe, video, roi, targets):
-    def readings(times):
-        pictures = [(ts, video.frame(ts)) for ts in times]
+def clock_text(seconds):
+    seconds %= DAY
+    return f'{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}'
+
+
+class ClockMapper:
+    def __init__(self, exe, video, roi):
+        self.exe, self.video, self.roi = exe, video, roi
+        self.offset = estimate_offset(self.readings(np.linspace(0, max(0, video.duration-.25), 12)))
+        if self.offset is None:
+            raise ValueError('Could not calibrate the clock. Select only the clock digits on a clear frame.')
+
+    def readings(self, times):
+        pictures = [(ts, self.video.frame(ts)) for ts in times]
         with ThreadPoolExecutor(max_workers=4) as pool:
-            clocks = pool.map(lambda pair: read_clock(exe, pair[1], roi), pictures)
+            clocks = pool.map(lambda pair: read_clock(self.exe, pair[1], self.roi), pictures)
             return [(pair[0], clock) for pair, clock in zip(pictures, clocks)]
 
-    samples = readings(np.linspace(0, max(0, video.duration-.25), 12))
-    offset = estimate_offset(samples)
-    if offset is None:
-        raise ValueError('Could not calibrate the clock from consistent OCR readings. Check --clock-roi or use --video-times.')
-    refs = []
-    for target in targets:
-        center = (target-offset) % DAY
-        if center >= DAY-3:
+    def locate(self, target):
+        video = self.video
+        center = (target-self.offset) % DAY
+        if center >= DAY-3 and center >= video.duration+2:
             center -= DAY
         lo, hi = max(0, center-2), min(video.duration-1/video.fps, center+2)
-        nearby = readings(np.arange(lo, hi+.001, .2)) if hi >= lo else []
+        nearby = self.readings(np.arange(lo, hi+.001, .2)) if hi >= lo else []
         hits = [i for i, (_, clock) in enumerate(nearby) if clock == target]
         # Prefer a sustained reading, not a single OCR hallucination.
         consecutive = [i for i in hits if i+1 in hits]
         if not consecutive:
-            raise ValueError(f'Clock second {target//3600:02d}:{target//60%60:02d}:{target%60:02d} not confirmed in recording. Check the reference or use --video-times.')
+            raise ValueError(f'Could not confirm clock time {clock_text(target)}. Check the label and clock area.')
         index = consecutive[0]
         right = nearby[index][0]
         left = nearby[max(0, index-1)][0]
         # Refine to a source frame, keeping the first confirmed frame of that second.
         first, last = round(left*video.fps), round(right*video.fps)
-        fine = readings(np.arange(first, last+1)/video.fps)
-        refs.append(next((ts for ts, clock in fine if clock == target), right))
-    return refs
+        fine = self.readings(np.arange(first, last+1)/video.fps)
+        return next((ts for ts, clock in fine if clock == target), right)
+
+
+def calibrate(exe, video, roi, targets):
+    mapper = ClockMapper(exe, video, roi)
+    return [mapper.locate(target) for target in targets]

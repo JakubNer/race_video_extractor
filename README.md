@@ -14,7 +14,23 @@ Find the fastest **up to five continuous runs of N consecutive laps** in a singl
    This uses Windows Package Manager to install [UB Mannheim's Tesseract 5](https://github.com/UB-Mannheim/tesseract/wiki) with its standard English OCR data. If you don't have `winget`, download and install Tesseract from that link, include English (`eng.traineddata`), then run ` .\Setup-RaceExtractor.ps1` without the switch. The extractor checks `PATH` and `C:\Program Files\Tesseract-OCR`; for a nonstandard install, set `$env:TESSERACT_CMD = 'C:\path\to\tesseract.exe'`. If PowerShell blocks the setup script, use `powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup-RaceExtractor.ps1` (append `-InstallTesseract` if needed).
 3. The setup script installs pinned [NumPy](https://pypi.org/project/numpy/), [OpenCV](https://pypi.org/project/opencv-python/), and [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) into `.venv` from PyPI. The last package supplies FFmpeg; no separate FFmpeg install is needed on Windows x64. Labels use Windows' Arial font.
 
-## Run it
+## Run the interactive reviewer
+
+From the project folder, start the reviewer once:
+
+```powershell
+& .\.venv\Scripts\python.exe .\race_reviewer.py
+```
+
+1. Choose the original recording. Select **y** to open it in the default video player for that file type.
+2. Return to the terminal. Follow the prompt to select a source frame, then draw a box around the on-screen clock digits. No annotated screenshot is needed.
+3. Enter at least two gate crossings in playback order using the **on-screen** `HH:MM:SS`, not the player's elapsed time. The first two must be consecutive passes through the same gate in the same direction. Add more examples if you have them. Enter times one at a time or as a comma-separated list, such as `14:55:07,14:56:07,14:57:05`.
+4. Review the scan candidates in order. Keep, reject, or correct each time. You can reopen the video from the prompt. Add any missed crossings before finishing. If [local Qwen is available](#optional-local-vision-review-with-lm-studio), press **q** at a candidate for advice. A proposed adjustment is used only if you accept it and keep the crossing.
+5. Approve the final list. The reviewer saves `<source-stem>_race_reviewed_crossings.csv` beside the recording. To export now, choose the number of back-to-back laps per clip. One lap needs two crossings, and three laps need four. No second command or CSV editing is required.
+
+The reviewer expects a continuous clock and a recording shorter than 24 hours. Clock labels identify a second, not the exact crossing frame. Always check for missing or extra crossings before export.
+
+## Batch commands
 
 ```powershell
 $folder = 'C:\Users\jakub\Videos\Radeon ReLive\Star Citizen'
@@ -22,7 +38,7 @@ $video = Join-Path $folder 'Star Citizen_2026.11.27-06.54.mp4'
 $reference = Join-Path $folder 'time_reference.png'
 ```
 
-**Recommended for final clips: scan, verify, then export.** With [LM Studio set up](#optional-local-vision-review-with-lm-studio) and the model loaded as `race-vision`, start with the advisory review:
+For unattended scans, use the batch extractor. For example, run an advisory review with [LM Studio set up](#optional-local-vision-review-with-lm-studio) and the model loaded as `race-vision`:
 
 ```powershell
 & .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 1 --lm-studio-model race-vision
@@ -70,7 +86,7 @@ Reviewed mode uses the supplied crossings directly and only applies lap bounds i
    (Invoke-RestMethod 'http://127.0.0.1:1234/v1/models').data.id
    ```
 
-3. Pass the loaded model ID (`race-vision` in this example):
+3. In the interactive reviewer, press **q** on a candidate and enter the loaded model ID. Press Enter to use `race-vision`. The interactive reviewer connects to port 1234. To run a batch advisory review instead, pass the model ID on the command line:
 
    ```powershell
    & .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 3 --lm-studio-model race-vision
@@ -84,7 +100,7 @@ Vision review samples approximately twice per second in a window of up to five s
 
 ## Distribute the project
 
-Share the project source or ZIP these files: `README.md`, `race-data-flow.svg`, `Setup-RaceExtractor.ps1`, `requirements.txt`, `race_extractor.py`, `clock_ocr.py`, `vision_review.py`, and optionally `test_race_extractor.py`. Do not copy `.venv` or distribute personal footage or logs. Recipients follow the same setup instructions. For an offline Windows x64/Python 3.11 install, download the Python and Tesseract installers on a connected machine and prepare wheels in the project folder using:
+Share the project source or ZIP these files: `README.md`, `race-data-flow.svg`, `Setup-RaceExtractor.ps1`, `requirements.txt`, `race_reviewer.py`, `race_extractor.py`, `clock_ocr.py`, `vision_review.py`, and optionally `test_race_reviewer.py` and `test_race_extractor.py`. Do not copy `.venv` or distribute personal footage or logs. Recipients follow the same setup instructions. For an offline Windows x64/Python 3.11 install, download the Python and Tesseract installers on a connected machine and prepare wheels in the project folder using:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip download --only-binary=:all: -r .\requirements.txt -d .\wheelhouse

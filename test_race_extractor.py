@@ -1,4 +1,5 @@
 from argparse import Namespace
+from contextlib import redirect_stderr
 import csv
 import io
 import json
@@ -13,7 +14,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from clock_ocr import DAY, arrow_tip, clock_seconds, estimate_offset, ocr, tesseract_path
-from race_extractor import Video, crossing_labels, detect, elapsed, ffmpeg_export, rank_runs, run, video_seconds
+from race_extractor import Video, crossing_labels, detect, elapsed, ffmpeg_export, main, rank_runs, run, video_seconds
 from vision_review import ask_lm_studio, parse_review
 
 
@@ -21,9 +22,37 @@ class RaceTests(unittest.TestCase):
     def test_rank_overlapping_windows_and_cap_at_five(self):
         crossings = [(t, 1, 'test') for t in (0, 9, 17, 27, 37, 47, 57, 67, 77)]
         result = rank_runs(crossings, 2, 6, 12)
-        self.assertEqual(result[:2], [[0, 9, 17], [9, 17, 27]])
-        self.assertEqual(len(result), 5)
+        self.assertEqual(result, [[0, 9, 17], [9, 17, 27], [17, 27, 37], [27, 37, 47], [37, 47, 57]])
         self.assertEqual(rank_runs(crossings[:3], 2, 9, 12), [])
+
+    def test_failed_second_render_preserves_destinations_and_stops(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / 'race.mp4'
+            source.write_bytes(b'source')
+            csv_path = source.with_suffix('.csv')
+            csv_path.write_text('video_seconds\n20\n4\n3\n8\n', encoding='utf-8')
+            first, second, third = [source.with_name(f'race_race_top{i:02d}_1lap_00m{gap:02d}.000s.mp4')
+                                    for i, gap in enumerate((1, 4, 12), 1)]
+            second.write_bytes(b'previous clip')
+
+            def ffmpeg(command, **kwargs):
+                Path(command[-1]).write_bytes(b'new clip')
+                if ffmpeg_mock.call_count == 2:
+                    raise subprocess.CalledProcessError(1, command)
+
+            cli = ['race_extractor.py', str(source), 'unused', 'unused', 'unused', '1', '--crossings-csv', str(csv_path)]
+            with (patch('sys.argv', cli), patch('race_extractor.Video', return_value=Mock(duration=30.)),
+                  patch('race_extractor.detect') as scan,
+                  patch('race_extractor.subprocess.run', side_effect=ffmpeg) as ffmpeg_mock,
+                  redirect_stderr(io.StringIO()) as errors):
+                self.assertEqual(main(), 1)
+            scan.assert_not_called()
+            self.assertEqual(ffmpeg_mock.call_count, 2)
+            self.assertIn('Error:', errors.getvalue())
+            self.assertEqual(first.read_bytes(), b'new clip')
+            self.assertEqual(second.read_bytes(), b'previous clip')
+            self.assertFalse(third.exists())
+            self.assertEqual(source.read_bytes(), b'source')
 
     def test_clocks_and_elapsed(self):
         self.assertEqual(clock_seconds('14:55:07'), 53707)

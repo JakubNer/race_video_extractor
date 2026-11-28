@@ -143,7 +143,7 @@ def detect(video, references, roi, min_gap, threshold, approach):
     refined = []
     for t, score, source in peaks:
         if source == 'match':
-            # Re-score at frame cadence, keeping the two seeds fixed.
+            # Re-score at frame cadence, keeping the reference crossings fixed.
             step = stride/video.fps
             lo = max(0, round((t-approach*max(scales)-step)*video.fps))
             hi = min(video.count-1, round((t+step)*video.fps))
@@ -250,6 +250,18 @@ def reviewed_crossings(path):
         return sorted((float(row['video_seconds']), 1., 'reviewed') for row in rows)
 
 
+def export_runs(path, crossings, laps, min_gap=0., max_gap=math.inf, *, scan_only=False):
+    validate_gaps(min_gap, max_gap)
+    runs = rank_runs(crossings, laps, min_gap, max_gap)
+    if not scan_only:
+        for rank, run in enumerate(runs, 1):
+            time = elapsed(run[-1]-run[0])
+            output = path.with_name(f'{path.stem}_race_top{rank:02d}_{laps}lap_{time.replace(":", "m")}s.mp4')
+            print(f'Exporting #{rank}: {time} -> {output.name}', flush=True)
+            ffmpeg_export(path, run, output)
+    print(f'{len(runs)} qualifying {laps}-lap run(s)' + ('; fewer than five.' if len(runs) < 5 else '.'))
+
+
 def run(args):
     path = args.video.resolve(strict=True)
     video = Video(path)
@@ -301,15 +313,7 @@ def run(args):
                 review_crossings(video, crossings, refs, review, args.lm_studio_model, args.lm_studio_port)
                 print(f'Advisory review: {review}. No clips exported; confirm crossings before export.')
                 return 0
-        validate_gaps(min_gap, max_gap)
-        runs = rank_runs(crossings, args.laps, min_gap, max_gap)
-        if not args.scan_only:
-            for rank, run in enumerate(runs, 1):
-                time = elapsed(run[-1]-run[0])
-                output = path.with_name(f'{path.stem}_race_top{rank:02d}_{args.laps}lap_{time.replace(":", "m")}s.mp4')
-                print(f'Exporting #{rank}: {time} -> {output.name}', flush=True)
-                ffmpeg_export(path, run, output)
-        print(f'{len(runs)} qualifying {args.laps}-lap run(s)' + ('; fewer than five.' if len(runs) < 5 else '.'))
+        export_runs(path, crossings, args.laps, min_gap, max_gap, scan_only=args.scan_only)
         return 0
     finally:
         video.close()
