@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1600" role="img" aria-labelledby="title desc">
+  <title id="title">Race Video Extractor — current data flow</title>
+  <desc id="desc">OpenCV and NumPy produce crossing candidates. The optional Qwen branch sends pixels and writes advice only. Humans can verify crossings and export from a separate CSV. The default path can export unverified matches.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#475569"/></marker>
+    <style>
+      text {font: 16px 'Segoe UI', sans-serif; fill:#17223b}
+      .title {font-size:36px;font-weight:700}
+      .sub {font-size:18px;fill:#475569}
+      .head {font-size:21px;font-weight:700}
+      .lane {font-size:18px;font-weight:700}
+      .small {font-size:14px;fill:#475569}
+      .mono {font:14px Consolas, monospace}
+      .card,.policy,.file,.vision {stroke-width:1.5;rx:12}
+      .card {fill:#fff;stroke:#b5c4d5}
+      .policy {fill:#fff4d8;stroke:#b9791d}
+      .file {fill:#e6f5ed;stroke:#44936b}
+      .vision {fill:#f2ebff;stroke:#9373c9}
+      .flow {fill:none;stroke:#475569;stroke-width:2;marker-end:url(#arrow)}
+      .manual {stroke-dasharray:7 5}
+    </style>
+  </defs>
+  <rect width="1560" height="1600" fill="#f4f7fb"/>
+  <text class="title" x="30" y="56">Race Video Extractor · current data flow</text>
+  <text class="sub" x="30" y="87">Candidate similarity is not proof of passage. Qwen receives an image, not the matcher's features or scores.</text>
+  <rect class="card" x="30" y="105" width="130" height="28"/><text class="small" x="42" y="124">processing</text>
+  <rect class="policy" x="174" y="105" width="230" height="28"/><text class="small" x="186" y="124">application / human policy</text>
+  <rect class="vision" x="418" y="105" width="132" height="28"/><text class="small" x="430" y="124">vision review</text>
+  <rect class="file" x="564" y="105" width="134" height="28"/><text class="small" x="576" y="124">file / artifact</text>
+  <path class="flow manual" d="M725 119H800"/><text class="small" x="813" y="124">manual handoff / separate invocation</text>
+
+  <rect class="card" x="30" y="153" width="1500" height="85"/>
+  <text class="head" x="48" y="180">1 · CLI inputs and source decode</text>
+  <text x="48" y="205">Video + clock screenshot + two reference times + lap count L + flags. OpenCV VideoCapture exposes fps, frame count, BGR uint8 frames [H,W,3] and source timestamps.</text>
+  <text class="small" x="48" y="226">run(): reviewed CSV bypasses OCR/scan. Otherwise scan first, then optionally call LM Studio. CLI makes reviewed CSV and LM Studio mutually exclusive.</text>
+
+  <text class="lane" x="30" y="273">AUTOMATIC SCAN · race_extractor.py / clock_ocr.py</text>
+  <text class="lane" x="555" y="273">ADVISORY BRANCH · vision_review.py</text>
+  <text class="lane" x="1075" y="273">EXPORT / RUN POLICY · race_extractor.py</text>
+  <path class="flow" d="M260 238V288"/><path class="flow" d="M1330 238V288"/>
+
+  <rect class="card" x="30" y="288" width="455" height="150"/>
+  <text class="head" x="48" y="316">2 · Resolve two reference times</text>
+  <text x="48" y="342">HUD times: red-arrow screenshot or --clock-roi</text>
+  <text x="48" y="363">locates clock. Tesseract reads samples; calibrate</text>
+  <text x="48" y="384">clock offset and locate first readable target second.</text>
+  <text x="48" y="405">--video-times: parse source seconds, skip OCR.</text>
+  <text class="mono" x="48" y="426">Output: [t0, t1], snapped to nominal frame grid</text>
+  <path class="flow" d="M260 438V460"/>
+
+  <rect class="card" x="30" y="460" width="455" height="202"/>
+  <text class="head" x="48" y="488">3 · Extract appearance descriptors</text>
+  <text x="48" y="514">Crop central region or --scene-roi. Resize BGR to</text>
+  <text class="mono" x="48" y="535">[40,64,3] float32; derive two flattened arrays:</text>
+  <text x="48" y="557">Color: 15 × 24 × 3 = 1,080 BGR values.</text>
+  <text x="48" y="578">Contrast: 40 × 64 = 2,560 gray-minus-blur values.</text>
+  <text x="48" y="599">Center and normalize each; weight 0.6 and 0.8.</text>
+  <text class="mono" x="48" y="621">Per frame: [3640]; scan (~8 Hz): F [N,3640]</text>
+  <text class="mono" x="48" y="643">Each reference (~2.5 s): R [K,3640], K usually 6</text>
+  <path class="flow" d="M260 662V684"/>
+
+  <rect class="card" x="30" y="684" width="455" height="151"/>
+  <text class="head" x="48" y="712">4 · Compute approach similarity</text>
+  <text class="mono" x="48" y="738">F @ Rᵀ → [N,K] per-reference dot products</text>
+  <text x="48" y="760">Align reference offsets at five speed scales.</text>
+  <text x="48" y="781">Interpolate, weight toward the reference end,</text>
+  <text x="48" y="802">blend in 25% end-frame score; keep best template</text>
+  <text x="48" y="823">and scale → N scalar similarities, not probabilities.</text>
+  <path class="flow" d="M260 835V857"/>
+
+  <rect class="policy" x="30" y="857" width="455" height="156"/>
+  <text class="head" x="48" y="885">5 · Candidate selection policy</text>
+  <text x="48" y="911">Seed both reference times. Keep local peaks ≥ 0.57</text>
+  <text x="48" y="932">by default; take strongest first and suppress peaks</text>
+  <text x="48" y="953">within the minimum lap gap (default 0.55 × t1−t0,</text>
+  <text x="48" y="974">where the sample lap is t1 minus t0). Refine nearby</text>
+  <text x="48" y="995">at frame cadence, then read decoded timestamps.</text>
+  <path class="flow" d="M260 1013V1035"/>
+
+  <rect class="file" x="30" y="1035" width="455" height="116"/>
+  <text class="head" x="48" y="1063">6 · Candidate list + scan CSV</text>
+  <text class="mono" x="48" y="1089">[(seconds, similarity, reference|match), …]</text>
+  <text class="mono" x="48" y="1111">*_race_crossings.csv</text>
+  <text class="small" x="48" y="1135">Written before routing; scores are blank for references.</text>
+
+  <path class="flow" d="M485 1090H516V344H555"/>
+  <path class="flow" d="M260 1151V1190H1050V758H1075"/>
+  <rect x="420" y="1177" width="495" height="24" fill="#f4f7fb"/>
+  <text class="small" x="433" y="1194">No LM Studio flag → rank raw candidates (no passage verification)</text>
+
+  <rect class="policy" x="555" y="288" width="455" height="112"/>
+  <text class="head" x="573" y="316">7 · --lm-studio-model set?</text>
+  <text x="573" y="342">Yes → review every candidate, including both seeds.</text>
+  <text x="573" y="363">Only timestamps pick frames; features and scores</text>
+  <text x="573" y="384">stay in the matcher. No flag → use the lower path.</text>
+  <path class="flow" d="M782 400V423"/>
+
+  <rect class="vision" x="555" y="423" width="455" height="168"/>
+  <text class="head" x="573" y="451">8 · Build a pixel contact sheet</text>
+  <text x="573" y="477">Read original frames in ±5 s (clipped to source),</text>
+  <text x="573" y="498">~2 frames/s plus window end. First row: 2 references.</text>
+  <text x="573" y="519">Then M chronological thumbnails labelled ID + time.</text>
+  <text class="mono" x="573" y="541">4 columns, 384×240 tiles; uint8 BGR image</text>
+  <text class="mono" x="573" y="562">[240 × (1 + ceil(M/4)), 1536, 3]</text>
+  <text class="small" x="573" y="582">Separately retain times[M]: frame ID → decoded seconds.</text>
+  <path class="flow" d="M782 591V614"/>
+
+  <rect class="vision" x="555" y="614" width="455" height="130"/>
+  <text class="head" x="573" y="642">9 · Send text + one image to Qwen</text>
+  <text x="573" y="668">JPEG encode → Base64 data URL inside request JSON.</text>
+  <text class="mono" x="573" y="690">POST 127.0.0.1:1234/api/v1/chat (default port)</text>
+  <text x="573" y="712">Prompt asks for evidence of passage, not just visibility.</text>
+  <text class="small" x="573" y="734">No feature matrix, numeric score or timestamp array sent.</text>
+  <path class="flow" d="M782 744V767"/>
+
+  <rect class="policy" x="555" y="767" width="455" height="142"/>
+  <text class="head" x="573" y="795">10 · Validate response, not passage</text>
+  <text class="mono" x="573" y="821">{verdict, before: int|null, after: int|null, reason}</text>
+  <text x="573" y="843">Crossed requires ordered, in-range frame IDs and</text>
+  <text x="573" y="864">increasing times. Map IDs via times[M]. Uncertain or</text>
+  <text x="573" y="885">not_crossed requires nulls. Invalid reply → uncertain.</text>
+  <path class="flow" d="M782 909V932"/>
+
+  <rect class="file" x="555" y="932" width="455" height="130"/>
+  <text class="head" x="573" y="960">11 · Advisory CSV and stop</text>
+  <text class="mono" x="573" y="986">*_race_vision_review.csv</text>
+  <text class="mono" x="573" y="1008">candidate_seconds, source, verdict,</text>
+  <text class="mono" x="573" y="1029">before_seconds, after_seconds, reason</text>
+  <text class="small" x="573" y="1051">No ranking, no clips; a bracket is not a confirmed crossing.</text>
+
+  <rect class="policy" x="1075" y="288" width="455" height="112"/>
+  <text class="head" x="1093" y="316">Human policy · verify actual passage</text>
+  <text x="1093" y="342">Review original footage frame by frame. Keep exact</text>
+  <text x="1093" y="363">timestamps for consecutive crossings only; omit false</text>
+  <text x="1093" y="384">or unresolved candidates. Qwen advice is optional.</text>
+  <path class="flow manual" d="M1010 1000H1028V349H1075"/>
+  <path class="flow manual" d="M1302 400V423"/>
+
+  <rect class="file" x="1075" y="423" width="455" height="82"/>
+  <text class="head" x="1093" y="451">Reviewed CSV · new invocation</text>
+  <text class="mono" x="1093" y="478">--crossings-csv reviewed.csv → video_seconds column</text>
+  <path class="flow" d="M1302 505V528"/>
+
+  <rect class="policy" x="1075" y="528" width="455" height="127"/>
+  <text class="head" x="1093" y="556">Validate reviewed input</text>
+  <text x="1093" y="582">Sort numeric seconds; require ≥2 distinct in-range</text>
+  <text x="1093" y="603">timestamps. Use supplied times, no OCR or matching.</text>
+  <text x="1093" y="624">Apply --min-lap / --max-lap only if supplied;</text>
+  <text x="1093" y="645">otherwise allowed gap range is 0 to infinity.</text>
+  <path class="flow" d="M1302 655V680"/>
+
+  <rect class="policy" x="1075" y="680" width="455" height="164"/>
+  <text class="head" x="1093" y="708">rank_runs() · define a qualifying run</text>
+  <text x="1093" y="734">Slide over sorted timestamps: L laps need L+1 marks.</text>
+  <text x="1093" y="755">Every adjacent gap must fit lap bounds; automatic</text>
+  <text x="1093" y="776">defaults are 55–160% of the reference lap duration.</text>
+  <text x="1093" y="797">Sort by duration, then start; keep at most five runs.</text>
+  <text x="1093" y="818">Overlap allowed. No independent passage check.</text>
+  <path class="flow" d="M1302 844V866"/>
+
+  <rect class="policy" x="1075" y="866" width="455" height="91"/>
+  <text class="head" x="1093" y="894">--scan-only?</text>
+  <text x="1093" y="920">Yes → print run count, no rendering.</text>
+  <text x="1093" y="941">No → render ranked runs (reviewed or automatic).</text>
+  <path class="flow" d="M1302 957V980"/>
+
+  <rect class="card" x="1075" y="980" width="455" height="147"/>
+  <text class="head" x="1093" y="1008">FFmpeg · source media + ranked times</text>
+  <text x="1093" y="1034">Encode video and source audio if present.</text>
+  <text x="1093" y="1055">Start, Lap (last lap time), End (run time): 3 s each.</text>
+  <text x="1093" y="1076">Up to 3 s lead-in; 3 s for the End label, repeating</text>
+  <text x="1093" y="1097">the final source frame if necessary.</text>
+  <text class="small" x="1093" y="1118">Lead-in / post-finish footage does not count toward lap times.</text>
+  <path class="flow" d="M1302 1127V1150"/>
+
+  <rect class="file" x="1075" y="1150" width="455" height="70"/>
+  <text class="head" x="1093" y="1178">Ranked MP4 clips next to source</text>
+  <text class="mono" x="1093" y="1203">*_race_topNN_&lt;laps&gt;lap_&lt;duration&gt;.mp4</text>
+
+  <rect class="card" x="30" y="1254" width="1500" height="304"/>
+  <text class="head" x="48" y="1285">What crosses each boundary?</text>
+  <text x="48" y="1315">OpenCV → NumPy matcher: arrays of pixels become hand-built feature vectors and matrices. Each vector describes a crop's color and local contrast, not gate coordinates.</text>
+  <text x="48" y="1344">Matcher → vision review: candidate and reference time scalars identify where to re-read the source video. The match score does not enter Qwen's input.</text>
+  <text x="48" y="1373">Vision review → LM Studio: text prompt + one JPEG contact sheet as Base64. Frame IDs and times are rendered into the image; the numeric lookup table stays in Python.</text>
+  <text x="48" y="1402">LM Studio → Python: JSON message text; the code checks shape and frame IDs. A valid response can still be factually wrong.</text>
+  <text class="head" x="48" y="1451">Why is Qwen optional?</text>
+  <text x="48" y="1481">It adds a second opinion, not a requirement or an authority. It cannot review a pass the scan did not find. Local inference adds model setup and runtime.</text>
+  <text x="48" y="1510">On the 85X sample, Qwen rejected one false finish and bracketed a real crossing, but missed other real crossings. Final export should use human-verified timestamps.</text>
+  <text class="small" x="48" y="1538">Current behavior: automatic export can still render unverified candidates. The advised workflow is review → verified CSV → export.</text>
+</svg>

@@ -1,6 +1,6 @@
 # Race Video Extractor
 
-Find the fastest **up to five continuous runs of N consecutive laps** in a single recording. Runs may overlap. The extractor uses a local Tesseract OCR model to read the HUD clock and OpenCV to match the approach to the start/finish line. FFmpeg renders review clips with source audio (if present). It runs offline after setup, without a GPU, LM Studio, an LLM, or a remote API.
+Find the fastest **up to five continuous runs of N consecutive laps** in a single recording. Runs may overlap. The extractor uses a local Tesseract OCR model to read the HUD clock and OpenCV to match the approach to the start/finish line. FFmpeg renders review clips with source audio (if present). The baseline runs offline after setup without a GPU, LM Studio, or a remote API. Optional local Qwen review adds a second opinion before manual verification. See the [data-flow diagram](race-data-flow.svg) for data shapes and decision points.
 
 ## Setup on Windows
 
@@ -20,8 +20,15 @@ Find the fastest **up to five continuous runs of N consecutive laps** in a singl
 $folder = 'C:\Users\jakub\Videos\Radeon ReLive\Star Citizen'
 $video = Join-Path $folder 'Star Citizen_2026.11.27-06.54.mp4'
 $reference = Join-Path $folder 'time_reference.png'
-& .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 1
 ```
+
+**Recommended for final clips: scan, verify, then export.** With [LM Studio set up](#optional-local-vision-review-with-lm-studio) and the model loaded as `race-vision`, start with the advisory review:
+
+```powershell
+& .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 1 --lm-studio-model race-vision
+```
+
+Without LM Studio, use `--scan-only` instead and review the candidates yourself. Either way, check the original footage and export using [`--crossings-csv`](#review-and-tune-detection). Omitting both flags runs the automatic export path, which can render an unverified match as a crossing.
 
 The five required inputs, in order:
 
@@ -31,7 +38,7 @@ The five required inputs, in order:
 4. On-screen `HH:MM:SS` when it next crosses that same line. Pick consecutive crossings in the same direction.
 5. Number of **consecutive** laps in each clip. Change `1` to `2` to rank two-lap runs, for example.
 
-Output goes next to the source. Example: `Star Citizen_2026.11.27-06.54_race_top01_1lap_00m59.641s.mp4`. A top-centered `Start` label appears for three seconds at the start of each lap (or until the next boundary for sub-three-second laps). The final crossing shows `End  MM:SS.mmm` for three seconds. After the finish, the script uses remaining footage when available and holds the last frame if the source ends. That review time is not part of the lap total. Exact matching output names are replaced on reruns; differently named older results remain. The original is not overwritten.
+Output goes next to the source. Example: `Star Citizen_2026.11.27-06.54_race_top01_1lap_00m59.641s.mp4`. Each clip starts up to three seconds before the first crossing. At the crossing frames, the top-centered labels show `Start`, then `Lap  MM:SS.mmm` for each intermediate crossing (the just-completed lap), and `End  MM:SS.mmm` at the final crossing (the total run time). Each label stays up for three seconds; labels stack if crossings are less than three seconds apart. The script uses remaining footage after the finish and holds the last frame if the source ends before the `End` label completes. Lead-in and post-finish footage do not count toward lap times. Exact matching output names are replaced on reruns; differently named older results remain. The original is not overwritten.
 
 ## Review and tune detection
 
@@ -44,7 +51,7 @@ The script learns about 2.5 seconds of approach footage from each reference, loo
 - `--threshold 0.65`: raise the default (`0.57`) for false positives or lower it for missed crossings. `--approach 3` changes the approach duration in seconds.
 - `--min-lap 45 --max-lap 80`: bound plausible single-lap durations. Automatic mode defaults to 55–160% of the reference lap duration. Set the minimum below the fastest plausible lap; the detector also uses it to suppress duplicate matches.
 
-For final results, copy the automatic CSV to `reviewed.csv`, then add, remove, or fix rows in the `video_seconds` column after checking the source footage. For example, remove a candidate at the end of a recording if the ship never actually crossed. Export without rescanning:
+For final results, copy the automatic CSV to `reviewed.csv`, then add, remove, or fix rows in the `video_seconds` column after checking the source footage. For frame-accurate labels, enter the timestamp of each frame where the ship crosses the line. For example, remove a candidate at the end of a recording if the ship never actually crossed. Export without rescanning:
 
 ```powershell
 & .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 2 --crossings-csv .\reviewed.csv
@@ -52,9 +59,32 @@ For final results, copy the automatic CSV to `reviewed.csv`, then add, remove, o
 
 Reviewed mode uses the supplied crossings directly and only applies lap bounds if specified. Review is important: if a crossing is missed, a long interval between matches can otherwise be mistaken for one lap. The extractor exports fewer than five rather than duplicating runs.
 
+### Optional: local vision review with LM Studio
+
+1. Install [LM Studio](https://lmstudio.ai/download). In Discover, download an image-capable model, such as **Qwen3.6 27B Q4_K_M** if it fits your machine. If it's already in My Models, no download is needed.
+2. Load the model and start the local server from the Developer tab, or use the LM Studio CLI in PowerShell:
+
+   ```powershell
+   lms load qwen/qwen3.6-27b --identifier race-vision --context-length 8192 --yes
+   lms server start --port 1234
+   (Invoke-RestMethod 'http://127.0.0.1:1234/v1/models').data.id
+   ```
+
+3. Pass the loaded model ID (`race-vision` in this example):
+
+   ```powershell
+   & .\.venv\Scripts\python.exe .\race_extractor.py $video $reference '14:55:07' '14:56:07' 3 --lm-studio-model race-vision
+   ```
+
+   If the server uses a different port, add `--lm-studio-port PORT`. The extractor sends contact sheets only to `127.0.0.1`.
+
+Qwen is optional because it can help narrow down what to inspect, but it is not required to verify a crossing by hand and is not reliable enough to approve exports. On the 85X recording it rejected an unfinished pass and bracketed one real crossing, but missed other real crossings.
+
+Vision review samples approximately twice per second in a window of up to five seconds before and after each automatic candidate. It writes `<source-stem>_race_vision_review.csv` with the model's verdict, a possible before/after bracket, and its reason. It can misidentify a crossing or overlook one, and it does not search for crossings the automatic scan missed. It **never exports clips**. Check the original footage at frame cadence, record only confirmed crossings in a separate CSV with a `video_seconds` column, then run `--crossings-csv` without `--lm-studio-model`. A three-lap clip needs four confirmed consecutive crossings.
+
 ## Distribute the project
 
-Share the project source or ZIP these files: `README.md`, `Setup-RaceExtractor.ps1`, `requirements.txt`, `race_extractor.py`, `clock_ocr.py`, and optionally `test_race_extractor.py`. Do not copy `.venv` or distribute personal footage or logs. Recipients follow the same setup instructions. For an offline Windows x64/Python 3.11 install, download the Python and Tesseract installers on a connected machine and prepare wheels in the project folder using:
+Share the project source or ZIP these files: `README.md`, `race-data-flow.svg`, `Setup-RaceExtractor.ps1`, `requirements.txt`, `race_extractor.py`, `clock_ocr.py`, `vision_review.py`, and optionally `test_race_extractor.py`. Do not copy `.venv` or distribute personal footage or logs. Recipients follow the same setup instructions. For an offline Windows x64/Python 3.11 install, download the Python and Tesseract installers on a connected machine and prepare wheels in the project folder using:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip download --only-binary=:all: -r .\requirements.txt -d .\wheelhouse

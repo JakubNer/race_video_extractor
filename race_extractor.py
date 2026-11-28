@@ -16,6 +16,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from clock_ocr import calibrate, clock_seconds, inside, locate_clock, tesseract_path
+from vision_review import review_crossings
 
 
 class Video:
@@ -28,13 +29,23 @@ class Video:
             raise ValueError('Cannot open a timed video stream.')
         self.duration = self.count / self.fps
 
-    def frame(self, seconds):
+    def seek_frame(self, seconds):
         index = max(0, min(self.count-1, round(seconds*self.fps)))
         self.cap.set(cv.CAP_PROP_POS_FRAMES, index)
-        ok, image = self.cap.read()
+        if not self.cap.grab():
+            raise ValueError(f'Cannot decode frame at {seconds:.3f}s.')
+
+    def frame(self, seconds):
+        self.seek_frame(seconds)
+        ok, image = self.cap.retrieve()
         if not ok:
             raise ValueError(f'Cannot decode frame at {seconds:.3f}s.')
         return image
+
+    def frame_timestamp(self, seconds):
+        """Return the presentation timestamp of the frame selected by the scan."""
+        self.seek_frame(seconds)
+        return self.cap.get(cv.CAP_PROP_POS_MSEC) / 1000
 
     def close(self):
         self.cap.release()
@@ -150,7 +161,7 @@ def detect(video, references, roi, min_gap, threshold, approach):
                 fine_scores = match_sequence(np.array(local), fine_times, templates, scales)
                 winner = indices[np.argmax(fine_scores[indices])]
                 t, score = float(fine_times[winner]), float(fine_scores[winner])
-        refined.append((t, score, source))
+        refined.append((video.frame_timestamp(t), score, source))
     return sorted(refined)
 
 
@@ -164,33 +175,61 @@ def rank_runs(crossings, laps, min_gap, max_gap):
     return sorted(runs, key=lambda run: (run[-1]-run[0], run[0]))[:5]
 
 
+LABEL_SECONDS = 3
+
+
+def crossing_labels(boundaries):
+    """Label crossings without truncating labels when two fall within three seconds."""
+    start = boundaries[0]
+    available_at = []
+    for index, crossing in enumerate(boundaries):
+        if index == 0:
+            text = 'Start'
+        elif index == len(boundaries)-1:
+            text = f'End  {elapsed(crossing-start)}'
+        else:
+            text = f'Lap  {elapsed(crossing-boundaries[index-1])}'
+        slot = next((i for i, ready in enumerate(available_at) if ready <= crossing), len(available_at))
+        until = crossing+LABEL_SECONDS
+        if slot == len(available_at):
+            available_at.append(until)
+        else:
+            available_at[slot] = until
+        yield crossing, until, slot, text
+
+
 def ffmpeg_export(video, boundaries, output):
-    start, end = boundaries[0], boundaries[-1]
-    race_time = end-start
-    length = race_time+3
+    clip_start = max(0., boundaries[0]-LABEL_SECONDS)
+    length = boundaries[-1]+LABEL_SECONDS-clip_start
+    # Seek to a whole second so subtracting the seek offset cannot round a
+    # source video timestamp to a different input-stream timebase tick.
+    seek = math.floor(clip_start)
     font = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts/arial.ttf'
     if not font.is_file():
         font = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
     if not font.is_file():
         raise ValueError('Video labels require Arial (Windows) or DejaVu Sans (Linux).')
-    style = (f'fontfile={font.name}:x=(w-tw)/2:y=h*0.04:fontsize=h/19:'
+    style = (f'fontfile={font.name}:x=(w-tw)/2:fontsize=h/19:'
              'fontcolor=white:box=1:boxcolor=black@0.70:boxborderw=12:expansion=none')
-    windows = '+'.join(f'gte(t,{a-start:.6f})*lt(t,{min(a+3,b)-start:.6f})'
-                       for a, b in zip(boundaries, boundaries[1:]))
-    vf = ('tpad=stop_mode=clone:stop_duration=3,'
-          f"drawtext={style}:text=Start:enable='{windows}',"
-          f"drawtext={style}:textfile=end.txt:enable='gte(t,{race_time:.6f})',"
-          'pad=ceil(iw/2)*2:ceil(ih/2)*2')
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-loglevel', 'error', '-nostdin',
-               '-y', '-ss', f'{start:.6f}', '-i', str(video), '-map', '0:v:0', '-map', '0:a:0?',
-               '-vf', vf, '-af', 'apad', '-t', f'{length:.6f}',
-               '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-pix_fmt', 'yuv420p',
-               '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
     with tempfile.TemporaryDirectory(prefix='.race-', dir=output.parent) as temp:
         folder = Path(temp)
         staged = folder/'clip.mp4'
         shutil.copyfile(font, folder/font.name)
-        (folder/'end.txt').write_text(f'End  {elapsed(race_time)}', encoding='utf-8')
+        filters = [f'tpad=stop_mode=clone:stop_duration={LABEL_SECONDS}']
+        for i, (crossing, until, slot, text) in enumerate(crossing_labels(boundaries)):
+            filename = f'label{i}.txt'
+            (folder/filename).write_text(text, encoding='utf-8')
+            # Tolerate microsecond rounding when reading crossing CSVs.
+            lo, hi = crossing-seek-1e-6, until-seek-1e-6
+            filters.append(f"drawtext={style}:y=h*0.04+{slot}*(h/12+14):textfile={filename}:"
+                           f"enable='gte(t,{lo:.6f})*lt(t,{hi:.6f})'")
+        filters.append('pad=ceil(iw/2)*2:ceil(ih/2)*2')
+        command = [imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-loglevel', 'error', '-nostdin',
+                   '-y', '-ss', str(seek), '-i', str(video), '-map', '0:v:0', '-map', '0:a:0?',
+                   '-vf', ','.join(filters), '-af', 'apad', '-ss', f'{clip_start-seek:.6f}',
+                   '-t', f'{length:.6f}', '-fps_mode', 'passthrough', '-enc_time_base:v', 'filter',
+                   '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-pix_fmt', 'yuv420p',
+                   '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
         subprocess.run([*command, str(staged)], cwd=folder, check=True)
         staged.replace(output)
 
@@ -256,7 +295,12 @@ def run(args):
             print(f'References: {elapsed(refs[0])} and {elapsed(refs[1])}. Scanning approaches...', flush=True)
             crossings = detect(video, refs, args.scene_roi, min_gap, args.threshold, args.approach)
             report(summary, crossings)
-            print(f'Found {len(crossings)} crossings; review: {summary}', flush=True)
+            print(f'Found {len(crossings)} crossing candidates; review: {summary}', flush=True)
+            if args.lm_studio_model:
+                review = path.with_name(f'{path.stem}_race_vision_review.csv')
+                review_crossings(video, crossings, refs, review, args.lm_studio_model, args.lm_studio_port)
+                print(f'Advisory review: {review}. No clips exported; confirm crossings before export.')
+                return 0
         validate_gaps(min_gap, max_gap)
         runs = rank_runs(crossings, args.laps, min_gap, max_gap)
         if not args.scan_only:
@@ -291,9 +335,15 @@ def main():
     parser.add_argument('--min-lap', type=float, help='minimum plausible single lap duration in seconds')
     parser.add_argument('--max-lap', type=float, help='maximum plausible single lap duration in seconds')
     parser.add_argument('--scan-only', action='store_true', help='scan/report without rendering')
-    parser.add_argument('--crossings-csv', type=Path, help='use manually reviewed video_seconds instead of detection')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--crossings-csv', type=Path, help='use manually reviewed video_seconds instead of detection')
+    mode.add_argument('--lm-studio-model', help='review candidates with this local vision model; never export clips')
+    parser.add_argument('--lm-studio-port', type=int, default=1234, help='local LM Studio server port (default: 1234)')
+    args = parser.parse_args()
+    if not 1 <= args.lm_studio_port <= 65535:
+        parser.error('--lm-studio-port must be between 1 and 65535')
     try:
-        return run(parser.parse_args())
+        return run(args)
     except (ValueError, OSError, subprocess.SubprocessError, cv.error) as error:
         print(f'Error: {error}', file=sys.stderr)
         return 1
