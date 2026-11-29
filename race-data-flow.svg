@@ -31,20 +31,19 @@
 
   <rect class="card" x="30" y="153" width="1500" height="85"/>
   <text class="head" x="48" y="180">1 · CLI inputs and source decode</text>
-  <text x="48" y="205">Video + clock screenshot + two reference times + lap count L + flags. OpenCV VideoCapture exposes fps, frame count, BGR uint8 frames [H,W,3] and source timestamps.</text>
-  <text class="small" x="48" y="226">run(): reviewed CSV bypasses OCR/scan. Otherwise scan first, then optionally call LM Studio. CLI makes reviewed CSV and LM Studio mutually exclusive.</text>
+  <text x="48" y="205">Video + two elapsed HH:MM:SS reference times + lap count L + flags. OpenCV VideoCapture exposes fps, frame count, BGR uint8 frames [H,W,3] and source timestamps.</text>
+  <text class="small" x="48" y="226">run(): reviewed CSV bypasses the scan. Otherwise scan first, then optionally call LM Studio. CLI makes reviewed CSV and LM Studio mutually exclusive.</text>
 
-  <text class="lane" x="30" y="273">AUTOMATIC SCAN · race_extractor.py / clock_ocr.py</text>
+  <text class="lane" x="30" y="273">AUTOMATIC SCAN · race_extractor.py</text>
   <text class="lane" x="555" y="273">ADVISORY BRANCH · vision_review.py</text>
   <text class="lane" x="1075" y="273">EXPORT / RUN POLICY · race_extractor.py</text>
   <path class="flow" d="M260 238V288"/><path class="flow" d="M1330 238V288"/>
 
   <rect class="card" x="30" y="288" width="455" height="150"/>
   <text class="head" x="48" y="316">2 · Resolve two reference times</text>
-  <text x="48" y="342">HUD times: red-arrow screenshot or --clock-roi</text>
-  <text x="48" y="363">locates clock. Tesseract reads samples; calibrate</text>
-  <text x="48" y="384">clock offset and locate first readable target second.</text>
-  <text x="48" y="405">--video-times: parse source seconds, skip OCR.</text>
+  <text x="48" y="342">Parse HH:MM:SS from the player's timeline.</text>
+  <text x="48" y="363">Check that both times are in the recording</text>
+  <text x="48" y="384">and mark consecutive crossings in order.</text>
   <text class="mono" x="48" y="426">Output: [t0, t1], snapped to nominal frame grid</text>
   <path class="flow" d="M260 438V460"/>
 
@@ -144,7 +143,7 @@
   <rect class="policy" x="1075" y="528" width="455" height="127"/>
   <text class="head" x="1093" y="556">Validate reviewed input</text>
   <text x="1093" y="582">Sort numeric seconds; require ≥2 distinct in-range</text>
-  <text x="1093" y="603">timestamps. Use supplied times, no OCR or matching.</text>
+  <text x="1093" y="603">timestamps. Use supplied times without matching.</text>
   <text x="1093" y="624">Apply --min-lap / --max-lap only if supplied;</text>
   <text x="1093" y="645">otherwise allowed gap range is 0 to infinity.</text>
   <path class="flow" d="M1302 655V680"/>

@@ -4,11 +4,11 @@
 - [x] [T001] Define the reviewer workflow and observable checks in `specs/export/spec.md` and `specs/export/plan.md`.
 
 ## Phase 2: Foundations
-- [x] [T002] Separate OCR calibration from clock-label location in `clock_ocr.py` and share reviewed export in `race_extractor.py`.
+- [x] [T002] Share elapsed `HH:MM:SS` parsing and reviewed export in `race_extractor.py`. Remove the clock selection and OCR paths.
 
 ## Phase 3: P1 — Review and export
-- [x] [T003] Implement recording selection, playback, clock-area selection, gate examples, and manual candidate decisions in `race_reviewer.py`.
-- [x] [T004] Save approved crossings and offer export without rescanning in `race_reviewer.py`. Cover ordered labels, corrections, missing crossings, cancellation, and one-lap export in `test_race_reviewer.py`.
+- [x] [T003] Implement recording selection, playback, elapsed-time gate examples, and manual candidate decisions in `race_reviewer.py`.
+- [x] [T004] Save approved crossings and offer export without rescanning in `race_reviewer.py`. Cover ordered elapsed times, corrections, missing crossings, cancellation, and one-lap export in `test_race_reviewer.py`.
 
 ## Phase 4: P2 — Optional Qwen advice
 - [x] [T005] Reuse the local model interface in `race_reviewer.py`. Test accepting, declining, and unavailable model responses in `test_race_reviewer.py`.

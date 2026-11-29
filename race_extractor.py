@@ -15,7 +15,6 @@ import cv2 as cv
 import imageio_ffmpeg
 import numpy as np
 
-from clock_ocr import calibrate, clock_seconds, inside, locate_clock, tesseract_path
 from vision_review import review_crossings
 
 
@@ -56,13 +55,19 @@ def elapsed(seconds):
     return f'{ms//60000:02d}:{ms//1000%60:02d}.{ms%1000:03d}'
 
 
+def video_elapsed(seconds):
+    ms = round(seconds*1000)
+    hours, remainder = divmod(ms, 3600000)
+    minutes, remainder = divmod(remainder, 60000)
+    seconds, fraction = divmod(remainder, 1000)
+    return f'{hours:02d}:{minutes:02d}:{seconds:02d}' + (f'.{fraction:03d}' if fraction else '')
+
+
 def video_seconds(text):
-    if re.fullmatch(r'\d+(?:\.\d+)?', text):
-        return float(text)
-    if not re.fullmatch(r'\d+:[0-5]\d:[0-5]\d(?:\.\d+)?', text):
-        raise ValueError('Video offsets must be seconds or HH:MM:SS.mmm.')
-    h, m, s = text.split(':')
-    return 3600*int(h) + 60*int(m) + float(s)
+    if not re.fullmatch(r'[0-9]{2,}:[0-5][0-9]:[0-5][0-9]', text):
+        raise ValueError('Enter elapsed time as HH:MM:SS (for example, 00:01:15).')
+    h, m, s = map(int, text.split(':'))
+    return 3600*h + 60*m + s
 
 
 def parse_roi(text):
@@ -135,7 +140,7 @@ def detect(video, references, roi, min_gap, threshold, approach):
                 raise ValueError(f'Cannot decode scan frame {index}.')
             features.append(descriptor(frame, roi))
         if index and index % round(video.fps*60) == 0:
-            print(f'  Scanned {elapsed(index/video.fps)} / {elapsed(video.duration)}', flush=True)
+            print(f'  Scanned {video_elapsed(index/video.fps)} / {video_elapsed(video.duration)}', flush=True)
     times = np.arange(len(features))*stride/video.fps
     scales = (.70, .85, 1., 1.2, 1.45)
     scores = match_sequence(np.array(features), times, templates, scales)
@@ -278,25 +283,12 @@ def run(args):
             min_gap = args.min_lap if args.min_lap is not None else 0.
             max_gap = args.max_lap if args.max_lap is not None else math.inf
         else:
-            frame = video.frame(0)
-            if args.scene_roi and not inside(args.scene_roi, frame):
-                raise ValueError('--scene-roi is outside the source frame.')
-            if args.video_times:
-                refs = [video_seconds(ts) for ts in (args.start, args.end)]
-            else:
-                exe = tesseract_path()
-                targets = [clock_seconds(ts) for ts in (args.start, args.end)]
-                roi = args.clock_roi
-                if not roi:
-                    image = cv.imdecode(np.fromfile(args.reference, dtype=np.uint8), cv.IMREAD_COLOR)
-                    if image is None:
-                        raise ValueError('Cannot read the annotated reference image.')
-                    print('Locating clock near the arrow...', flush=True)
-                    roi = locate_clock(exe, image, [frame, video.frame(video.duration*.5)])
-                if not inside(roi, frame):
-                    raise ValueError('--clock-roi is outside the source frame.')
-                print(f'Reading clock in source ROI {roi}...', flush=True)
-                refs = calibrate(exe, video, roi, targets)
+            if args.scene_roi:
+                x, y, w, h = args.scene_roi
+                height, width = video.frame(0).shape[:2]
+                if not (0 < w <= width-x and 0 < h <= height-y):
+                    raise ValueError('--scene-roi is outside the source frame.')
+            refs = [video_seconds(ts) for ts in (args.start, args.end)]
             refs = [round(ts*video.fps)/video.fps for ts in refs]
             if not 0 <= refs[0] < refs[1] <= (video.count-1)/video.fps:
                 raise ValueError('Start and end references must be in order and inside the source video.')
@@ -304,7 +296,7 @@ def run(args):
             min_gap = args.min_lap if args.min_lap is not None else .55*sample_lap
             max_gap = args.max_lap if args.max_lap is not None else 1.6*sample_lap
             validate_gaps(min_gap, max_gap)
-            print(f'References: {elapsed(refs[0])} and {elapsed(refs[1])}. Scanning approaches...', flush=True)
+            print(f'References: {video_elapsed(refs[0])} and {video_elapsed(refs[1])}. Scanning approaches...', flush=True)
             crossings = detect(video, refs, args.scene_roi, min_gap, args.threshold, args.approach)
             report(summary, crossings)
             print(f'Found {len(crossings)} crossing candidates; review: {summary}', flush=True)
@@ -327,12 +319,9 @@ def validate_gaps(min_gap, max_gap):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('video', type=Path, help='source recording')
-    parser.add_argument('reference', type=Path, help='JPG or PNG with a red arrow pointing at the clock')
-    parser.add_argument('start', help='on-screen HH:MM:SS at the first sample crossing')
-    parser.add_argument('end', help='on-screen HH:MM:SS at the next crossing')
+    parser.add_argument('start', nargs='?', help='elapsed HH:MM:SS at the first sample crossing')
+    parser.add_argument('end', nargs='?', help='elapsed HH:MM:SS at the next crossing')
     parser.add_argument('laps', type=int, help='consecutive laps per output clip')
-    parser.add_argument('--video-times', action='store_true', help='interpret start/end as elapsed offsets instead of on-screen clock')
-    parser.add_argument('--clock-roi', type=parse_roi, help='override clock rectangle X,Y,W,H')
     parser.add_argument('--scene-roi', type=parse_roi, help='match only this course rectangle X,Y,W,H')
     parser.add_argument('--threshold', type=float, default=.57, help='minimum visual similarity (default: .57)')
     parser.add_argument('--approach', type=float, default=2.5, help='approach template length (default: 2.5 seconds)')
@@ -344,6 +333,11 @@ def main():
     mode.add_argument('--lm-studio-model', help='review candidates with this local vision model; never export clips')
     parser.add_argument('--lm-studio-port', type=int, default=1234, help='local LM Studio server port (default: 1234)')
     args = parser.parse_args()
+    if args.crossings_csv:
+        if args.start is not None or args.end is not None:
+            parser.error('Do not supply start or end with --crossings-csv.')
+    elif args.start is None or args.end is None:
+        parser.error('Supply two elapsed crossings in HH:MM:SS, or use --crossings-csv.')
     if not 1 <= args.lm_studio_port <= 65535:
         parser.error('--lm-studio-port must be between 1 and 65535')
     try:

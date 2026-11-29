@@ -4,7 +4,7 @@
 
 The Race Video Extractor exports up to five of the fastest runs from one recording. A run contains a requested number of consecutive laps. A crossing is a timestamp where the racer passes the start/finish line. Each exported clip shows the run, with labels for the start, intermediate laps, and finish.
 
-Start the interactive reviewer with one command. Use the original recording and its on-screen clock to establish the gate and verify crossings. The reviewer manages the crossing file and can export MP4 clips in the same session. The existing automatic and reviewed command-line modes remain available.
+Start the interactive reviewer with one command. Use the original recording and the player's elapsed time to establish the gate and verify crossings. The reviewer manages the crossing file and can export MP4 clips in the same session. The batch command takes two elapsed `HH:MM:SS` gate references or a reviewed CSV. It does not use a clock image.
 
 ## Functional Requirements
 
@@ -18,19 +18,21 @@ Start the interactive reviewer with one command. Use the original recording and 
 - **FR-08 — Output files.** Write each clip beside the source as `<source-stem>_race_top<two-digit rank>_<N>lap_<MM>m<SS.mmm>s.mp4`. Do not modify the source. Replace an exact-name clip only after the new clip renders successfully. Leave differently named clips from earlier runs in place.
 - **FR-09 — Render failure.** If rendering fails, the command must report the error and exit with status `1`. It must not publish the failed clip or replace an existing clip at that path. Already published clips remain. The command does not attempt later clips after the failure.
 
-- **FR-10 — Start review.** Let the operator select the original recording in a file dialog and optionally open it in the system default player. No annotated screenshot or input CSV is required. Let the operator select the clock area on a frame from the recording.
-- **FR-11 — Label the gate.** Prompt for two or more on-screen `HH:MM:SS` crossings in playback order, including across midnight. The first two must be consecutive passes through the same gate in the same direction. Use all supplied crossings as scan examples. Show an actionable error when the clock cannot be read or the labels cannot be placed in order. Clock labels identify a second, not the exact crossing frame.
-- **FR-12 — Verify candidates.** Present scan candidates in video order with approximate clock times and video offsets. Let the operator confirm, reject, correct by clock time, or add missed crossings. Allow the operator to reopen the source. At the operator's request, ask local Qwen for advice on the current candidate. Show the verdict and any proposed adjustment; apply it only if the operator accepts it. Manual review remains available if the model is unavailable.
+- **FR-10 — Start review.** Let the operator select the original recording in a file dialog and optionally open it in the system default player. Do not require clock selection, optical character recognition (OCR), an annotated screenshot, or an input CSV.
+- **FR-11 — Label the gate.** Prompt for two or more elapsed times in playback order. Accept only the player's elapsed `HH:MM:SS`. The first two must be consecutive passes through the same gate in the same direction. Use all supplied crossings as scan examples. Reject invalid, duplicate, out-of-order, or out-of-range examples with an explanation.
+- **FR-12 — Verify candidates.** Present scan candidates in video order with elapsed video times. Let the operator confirm, reject, correct or add crossings using elapsed `HH:MM:SS`. Allow the operator to reopen the source. Let the operator list the current times and review status in playback order. After the operator finishes entering gate examples, prompt once for an optional local vision model. If selected, show progress as the model reviews the scan candidates before asking the operator to make any candidate decisions. Show each available verdict and suggested time. Never apply a suggestion or reject a candidate without operator action. Continue to manual review if the model is unavailable.
 - **FR-13 — Save and optionally export.** Show the final ordered list and require approval before saving. Save at least two distinct crossings to a reviewed CSV beside the recording without requiring file edits. Offer export in the same session and prompt for the number of laps. Do not export without approval.
 
 ## User Scenarios
 
-1. **P1 — Review and export from the original recording.** The operator opens the recording, labels the gate using its clock, and checks the results. Missing a crossing can make two laps look like one.
-   - **Given** only the original recording, **when** the operator supplies ordered clock labels, verifies two consecutive crossings, and requests one lap, **then** the reviewer saves the crossing list and exports one clip without requiring a file edit or another command.
-2. **P2 — Ask for help without exporting.** The operator asks Qwen about an uncertain candidate and decides whether to keep it.
-   - **Given** a candidate under review, **when** Qwen suggests a later frame and the operator declines it, **then** that suggestion does not change the candidate and no clip is rendered unless the operator requests export.
+1. **P1 — Review and export from the original recording.** The operator opens the recording, marks crossings with the player's elapsed time, and checks the results. Missing a crossing can make two laps look like one.
+   - **Given** only the original recording, **When** the operator enters two consecutive crossings in elapsed `HH:MM:SS`, verifies them, and approves saving and exporting one lap, **Then** the reviewer saves the list and exports one clip without clock selection, a file edit, or another command.
+2. **P2 — Get model advice before manual review.** The operator uses a local vision model to review scan candidates before making decisions.
+   - **Given** a working local vision model, **When** the operator finishes entering gate examples and chooses that model, **Then** the reviewer shows progress and presents all candidates in playback order with model advice before asking for any candidate decision.
+   - **Given** a suggested time, **When** the operator keeps the original time instead, **Then** the suggestion does not change the crossing.
+   - **Given** an unavailable model, **When** the reviewer attempts the first pass, **Then** it reports the failure and proceeds to manual review without dropping candidates.
 3. **P3 — Retry after a render failure.** The second clip fails after the first is published.
-   - **Given** an existing second destination, **when** the second render fails, **then** the first clip remains, the second destination is unchanged, and the third clip is not attempted.
+   - **Given** an existing second destination, **When** the second render fails, **Then** the first clip remains, the second destination is unchanged, and the third clip is not attempted.
 
 ## Success Criteria
 

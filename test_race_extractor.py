@@ -1,4 +1,3 @@
-from argparse import Namespace
 from contextlib import redirect_stderr
 import csv
 import io
@@ -13,8 +12,7 @@ import cv2 as cv
 import imageio_ffmpeg
 import numpy as np
 
-from clock_ocr import DAY, arrow_tip, clock_seconds, estimate_offset, ocr, tesseract_path
-from race_extractor import Video, crossing_labels, detect, elapsed, ffmpeg_export, main, rank_runs, run, video_seconds
+from race_extractor import Video, crossing_labels, detect, elapsed, ffmpeg_export, main, rank_runs, video_elapsed, video_seconds
 from vision_review import ask_lm_studio, parse_review
 
 
@@ -40,7 +38,7 @@ class RaceTests(unittest.TestCase):
                 if ffmpeg_mock.call_count == 2:
                     raise subprocess.CalledProcessError(1, command)
 
-            cli = ['race_extractor.py', str(source), 'unused', 'unused', 'unused', '1', '--crossings-csv', str(csv_path)]
+            cli = ['race_extractor.py', str(source), '1', '--crossings-csv', str(csv_path)]
             with (patch('sys.argv', cli), patch('race_extractor.Video', return_value=Mock(duration=30.)),
                   patch('race_extractor.detect') as scan,
                   patch('race_extractor.subprocess.run', side_effect=ffmpeg) as ffmpeg_mock,
@@ -54,19 +52,16 @@ class RaceTests(unittest.TestCase):
             self.assertFalse(third.exists())
             self.assertEqual(source.read_bytes(), b'source')
 
-    def test_clocks_and_elapsed(self):
-        self.assertEqual(clock_seconds('14:55:07'), 53707)
-        with self.assertRaises(ValueError):
-            clock_seconds('14:55:70')
-        self.assertEqual(estimate_offset([(0., DAY-2), (2., 0), (5., 3), (8., 999)]), DAY-2)
-        self.assertIsNone(estimate_offset([(0., 1), (20., 100)]))
-        self.assertEqual(video_seconds('00:01:02.175'), 62.175)
+    def test_elapsed_time_format(self):
+        for label, seconds in (('00:00:00', 0), ('00:01:02', 62), ('25:10:15', 90615)):
+            self.assertEqual(video_seconds(label), seconds)
+            self.assertEqual(video_elapsed(seconds), label)
+        for label in ('62', '1:02', '0:01:02', '00:01:02.175', '00:01:60'):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, 'HH:MM:SS'):
+                video_seconds(label)
+        self.assertEqual(video_elapsed(3599.9996), '01:00:00')
+        self.assertEqual(video_elapsed(62.175), '00:01:02.175')
         self.assertEqual(elapsed(119.9996), '02:00.000')
-
-    def test_arrow_endpoint(self):
-        image = np.zeros((140, 300, 3), dtype=np.uint8)
-        cv.arrowedLine(image, (25, 70), (230, 80), (0, 0, 255), 4, tipLength=.14)
-        self.assertGreater(arrow_tip(image)[0], 200)
 
     def test_detect_repeated_approach(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -116,19 +111,18 @@ class RaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp)/'race.mp4'
             source.touch()
-            args = Namespace(video=source, laps=3, threshold=.57, approach=2.5, crossings_csv=None,
-                             scene_roi=None, video_times=True, start='1', end='5', min_lap=None,
-                             max_lap=None, lm_studio_model='test-model', lm_studio_port=1234,
-                             scan_only=False)
+            cli = ['race_extractor.py', str(source), '00:00:01', '00:00:05', '3',
+                   '--lm-studio-model', 'test-model']
             video = Mock(fps=12., count=180)
             answers = [None, None, None,
                        '{"verdict":"not_crossed","before":null,"after":null,"reason":"gate ahead"}']
-            with (patch('race_extractor.Video', return_value=video),
-                  patch('race_extractor.detect', return_value=[(t, 1., 'match') for t in (1., 5., 9., 13.)]),
+            with (patch('sys.argv', cli), patch('race_extractor.Video', return_value=video),
+                  patch('race_extractor.detect', return_value=[(t, 1., 'match') for t in (1., 5., 9., 13.)]) as scan,
                   patch('vision_review.review_frames', return_value=('image', [12.5, 13.])),
                   patch('vision_review.ask_lm_studio', side_effect=answers),
                   patch('race_extractor.ffmpeg_export') as export):
-                self.assertEqual(run(args), 0)
+                self.assertEqual(main(), 0)
+            scan.assert_called_once_with(video, [1., 5.], None, .55*4, .57, 2.5)
             export.assert_not_called()
             video.close.assert_called_once()
             self.assertTrue(source.with_name('race_race_crossings.csv').is_file())
@@ -179,10 +173,6 @@ class RaceTests(unittest.TestCase):
                 clip.close()
 
     def test_export_labels_duration_and_audio(self):
-        try:
-            exe = tesseract_path()
-        except ValueError:
-            exe = None
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp)/'source with spaces.mp4'
             output = Path(temp)/'result.mp4'
@@ -197,10 +187,6 @@ class RaceTests(unittest.TestCase):
                     self.assertGreater(clip.frame(t)[:70].max(), 200, f'no label at {t}s')
                 for t in (0, 2.96, 6, 6.48, 9.52, 10.40):
                     self.assertLess(clip.frame(t)[:70].max(), 20, f'unexpected label at {t}s')
-                if exe:
-                    for t, label in ((3, 'Start'), (6.52, 'Lap 00:03.520'), (13.40, 'End 00:07.440')):
-                        frame = cv.resize(clip.frame(t)[:55], None, fx=2, fy=2)
-                        self.assertIn(label, ' '.join(ocr(exe, frame, '--psm', '7').split()))
             finally:
                 clip.close()
             subprocess.run([ffmpeg, '-v', 'error', '-i', str(output), '-map', '0:a:0', '-f', 'null', '-'], check=True)

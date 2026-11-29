@@ -1,15 +1,9 @@
 [CmdletBinding()]
 param(
     [string]$PythonCommand = 'python',
-    [switch]$InstallTesseract,
     [string]$Wheelhouse
 )
 $ErrorActionPreference = 'Stop'
-
-if ($InstallTesseract) {
-    & winget install --id UB-Mannheim.TesseractOCR --exact --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) { throw "Tesseract installation failed ($LASTEXITCODE)." }
-}
 
 $venv = Join-Path $PSScriptRoot '.venv'
 $python = Join-Path $venv 'Scripts\python.exe'
